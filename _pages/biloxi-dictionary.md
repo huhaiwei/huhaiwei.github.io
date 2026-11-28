@@ -184,7 +184,7 @@ Welcome to the digital Biloxi dictionary, a work in progress based on data from 
   }
 
   .adv-row select,
-  .adv-row input {
+  .adv-row .adv-value {
     font-family: inherit;
     font-size: 0.8rem;
     padding: 0.35rem 0.5rem;
@@ -205,15 +205,30 @@ Welcome to the digital Biloxi dictionary, a work in progress based on data from 
     cursor: pointer;
   }
 
-  .adv-row input {
+  .adv-row .adv-value {
     flex: 1;
     min-width: 140px;
   }
 
-  .adv-row input:focus,
+  .adv-row .adv-value:focus,
   .adv-row select:focus {
     outline: none;
     border-color: var(--global-theme-color);
+  }
+
+  .adv-exact {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    color: var(--global-text-color-light);
+    cursor: pointer;
+    white-space: nowrap;
+  }
+
+  .adv-row .adv-exact input {
+    flex: none;
+    min-width: 0;
+    margin: 0;
   }
 
   .adv-actions {
@@ -239,9 +254,49 @@ Welcome to the digital Biloxi dictionary, a work in progress based on data from 
   }
 
   .adv-help {
-    margin: 10px 0 0;
+    margin: 12px 0 0;
     color: var(--global-text-color-light);
     line-height: 1.6;
+  }
+
+  /* Same text arrow as the Advanced toggle instead of the native marker. */
+  .adv-help summary {
+    display: inline-block;
+    list-style: none;
+    cursor: pointer;
+    color: var(--global-text-color);
+  }
+
+  .adv-help summary::-webkit-details-marker {
+    display: none;
+  }
+
+  .adv-help summary::after {
+    content: " ▾";
+  }
+
+  .adv-help[open] summary::after {
+    content: " ▴";
+  }
+
+  .adv-help[open] summary {
+    margin-bottom: 6px;
+  }
+
+  .adv-help p {
+    margin: 0 0 4px;
+  }
+
+  .adv-syntax {
+    margin: 4px 0 0;
+    border-collapse: collapse;
+    font-size: inherit;
+  }
+
+  .adv-syntax td {
+    padding: 2px 16px 2px 0;
+    border: none;
+    vertical-align: top;
   }
 
   #result-count {
@@ -250,11 +305,6 @@ Welcome to the digital Biloxi dictionary, a work in progress based on data from 
     margin-bottom: 10px;
   }
 </style>
-
-<label style="display:block; margin-bottom:10px;">
-  <input type="checkbox" id="strict-toggle" />
-  Strict matching (exact characters). When off, both your query and dictionary entries are stripped of diacritics before matching (e.g. “a” matches “ą”, and “ą” also matches “a”).
-</label>
 
 <div id="scope-bar" role="group" aria-label="Search scope">
   <span>Search in:</span>
@@ -274,12 +324,21 @@ Welcome to the digital Biloxi dictionary, a work in progress based on data from 
     <button type="button" id="adv-add">+ Add condition</button>
     <button type="button" id="adv-clear">Clear all</button>
   </div>
-  <p class="adv-help">
-    All conditions must match. Wildcards: <code>*</code> any letters, <code>?</code> one letter.
-    The search box shows the typed equivalent, which you can also type directly:
-    <code>^ak</code> starts with, <code>ni$</code> ends with, <code>^ten$</code> whole word,
-    <code>"table knife"</code> phrase, <code>bil:</code> / <code>en:</code> field.
-  </p>
+  <details class="adv-help">
+    <summary>How to search</summary>
+    <p>All conditions must match.</p>
+    <p>Wildcards: <code>*</code> any letters, <code>?</code> one letter (e.g. <code>a*ni</code>, <code>t?k</code>).</p>
+    <p>Diacritics are ignored (“a” also matches “ą”) unless you tick <b>Match diacritics</b>.</p>
+    <p><b>Shortcut:</b> the search box shows the typed equivalent of these conditions, which you can also type directly:</p>
+    <table class="adv-syntax">
+      <tr><td><code>^ak</code></td><td>starts with <i>ak</i></td></tr>
+      <tr><td><code>ni$</code></td><td>ends with <i>ni</i></td></tr>
+      <tr><td><code>^ten$</code></td><td>whole word <i>ten</i></td></tr>
+      <tr><td><code>"table knife"</code></td><td>phrase</td></tr>
+      <tr><td><code>bil:</code> / <code>en:</code></td><td>Biloxi / English field</td></tr>
+      <tr><td><code>=ǫ</code></td><td>match diacritics</td></tr>
+    </table>
+  </details>
 </div>
 
 <div id="char-bar" style="
@@ -399,28 +458,32 @@ function buildIndex(strict) {
 //   ^ak      a word starts with "ak"      ni$     a word ends with "ni"
 //   ^ten$    whole word "ten"             a*ni    * = any letters, ? = one letter
 //   "a b"    phrase (quotes group words)  bil:x / en:x   search only that field
-// Conditions without a field prefix use the scope buttons.
-const OP_RE = /[\^$*?"]|(^|\s)(bil|en):/i;
+//   =ǫdǫ     exact diacritics for this condition (default: "a" matches "ą")
+// Conditions without a field prefix use the scope buttons. Order within a
+// condition is prefix, =, then the value: bil:=^ǫ*ni$
+const OP_RE = /[\^$*?"]|(^|\s)(bil|en):|(^|\s|:)=/i;
 const isPlainQuery = text => !OP_RE.test(text);
 
 function parseQuery(raw) {
   const text = (raw || "").normalize("NFC").trim();
   if (!text) return [];
-  if (isPlainQuery(text)) return [{ field: "default", op: "contains", value: text }];
+  if (isPlainQuery(text)) return [{ field: "default", op: "contains", strict: false, value: text }];
 
   const conds = [];
-  const tokenRe = /(?:(bil|en):)?(?:"([^"]*)"?|(\S+))/gi;
+  const tokenRe = /(?:(bil|en):)?(=)?(?:"([^"]*)"?|(\S+))/gi;
   let m;
   while ((m = tokenRe.exec(text))) {
-    let value = m[2] !== undefined ? m[2] : m[3];
+    let value = m[3] !== undefined ? m[3] : m[4];
     const field = !m[1] ? "default" : m[1].toLowerCase() === "bil" ? "biloxi" : "english";
+    let strict = Boolean(m[2]);
     let starts = false, ends = false;
     if (value.startsWith("^")) { starts = true; value = value.slice(1); }
+    if (value.startsWith("=")) { strict = true; value = value.slice(1); } // also accept ^=x
     if (value.endsWith("$")) { ends = true; value = value.slice(0, -1); }
     value = value.trim();
     if (!value.replace(/[*?]/g, "")) continue; // nothing but wildcards
     const op = starts && ends ? "word" : starts ? "starts" : ends ? "ends" : "contains";
-    conds.push({ field, op, value });
+    conds.push({ field, op, strict, value });
   }
   return conds;
 }
@@ -490,23 +553,27 @@ const SCOPE_KINDS = {
   english: ["gloss"]
 };
 
-function search(rawQuery, strict, scope) {
-  const idx = strict ? indexes.strict : indexes.loose;
+// Each condition matches against the strict or the diacritic-folded copy of
+// the index. Both copies list the same entries and fields in the same order,
+// and their highlight offsets refer to the same original text.
+function search(rawQuery, scope) {
   const conds = parseQuery(rawQuery).map(c => ({
-    re: compileCondition(c, strict),
+    re: compileCondition(c, c.strict),
+    idx: c.strict ? indexes.strict : indexes.loose,
     kinds: SCOPE_KINDS[c.field === "default" ? scope : c.field] || SCOPE_KINDS.both
   }));
-  if (conds.length === 0) return idx.map(item => ({ item, hits: {} }));
+  if (conds.length === 0) return indexes.loose.map(item => ({ item, hits: {} }));
 
   const results = [];
-  for (const item of idx) {
+  for (let i = 0; i < indexes.loose.length; i++) {
+    const item = indexes.loose[i];
     let best = Infinity;
     let bestField = null;
     const hits = {};
     let allMatched = true;
     for (const cond of conds) {
       let found = false;
-      for (const f of item.fields) {
+      for (const f of cond.idx[i].fields) {
         if (!cond.kinds.includes(f.kind)) continue;
         const matches = findMatches(cond.re, f.text);
         if (matches.length === 0) continue;
@@ -623,7 +690,6 @@ function render(results, query) {
 
 // STATE <-> URL
 const searchInput = document.getElementById('search');
-const strictToggle = document.getElementById('strict-toggle');
 const advPanel = document.getElementById('adv-panel');
 const advToggle = document.getElementById('adv-toggle');
 const advRows = document.getElementById('adv-rows');
@@ -641,7 +707,7 @@ function setScope(value) {
 
 function runSearch() {
   const query = searchInput.value;
-  render(search(query, strictToggle.checked, scope), query);
+  render(search(query, scope), query);
 }
 
 function scheduleSearch() {
@@ -652,10 +718,9 @@ function scheduleSearch() {
   }, 200);
 }
 
-function stateUrl(query, strict, scopeValue, hash) {
+function stateUrl(query, scopeValue, hash) {
   const params = new URLSearchParams();
   if (query.trim()) params.set("q", query.trim());
-  if (strict) params.set("strict", "1");
   if (scopeValue && scopeValue !== "both") params.set("scope", scopeValue);
   const qs = params.toString();
   return location.pathname + (qs ? "?" + qs : "") + (hash ? "#" + hash : "");
@@ -664,11 +729,11 @@ function stateUrl(query, strict, scopeValue, hash) {
 // Related-entry links search by headword, so they always use Both scope.
 function entryUrl(id) {
   const entry = byId.get(id);
-  return stateUrl(entry ? entry.headword : "", strictToggle.checked, "both", id);
+  return stateUrl(entry ? entry.headword : "", "both", id);
 }
 
 function updateUrl() {
-  history.replaceState(null, "", stateUrl(searchInput.value, strictToggle.checked, scope));
+  history.replaceState(null, "", stateUrl(searchInput.value, scope));
 }
 
 function flashEntry(id) {
@@ -682,8 +747,14 @@ function flashEntry(id) {
 function applyUrlState() {
   const params = new URLSearchParams(location.search);
   searchInput.value = params.get("q") || "";
-  strictToggle.checked = params.get("strict") === "1";
   syncRowsFromQuery();
+  // Older links used a page-wide strict=1; apply it to every condition.
+  if (params.get("strict") === "1" && searchInput.value.trim()) {
+    rows.forEach(r => { r.strict = true; });
+    renderRows();
+    searchInput.value = rowsToQuery();
+    history.replaceState(null, "", stateUrl(searchInput.value, params.get("scope") || "both", location.hash.slice(1)));
+  }
   setScope(params.get("scope") || "both");
   // Open the panel for shared links that use advanced syntax.
   if (!isPlainQuery(searchInput.value.trim())) setPanelOpen(true);
@@ -697,11 +768,6 @@ window.addEventListener('popstate', applyUrlState);
 searchInput.addEventListener('input', () => {
   syncRowsFromQuery();
   scheduleSearch();
-});
-
-strictToggle.addEventListener('change', () => {
-  runSearch();
-  updateUrl();
 });
 
 document.getElementById('scope-bar').addEventListener('click', e => {
@@ -721,7 +787,7 @@ const OP_OPTIONS = [
   ["contains", "contains"], ["starts", "starts with"],
   ["ends", "ends with"], ["word", "whole word"]
 ];
-const blankRow = () => ({ field: "default", op: "contains", value: "" });
+const blankRow = () => ({ field: "default", op: "contains", strict: false, value: "" });
 let rows = [blankRow()];
 
 function condToToken(cond) {
@@ -731,13 +797,13 @@ function condToToken(cond) {
   if (cond.op === "ends" || cond.op === "word") v = v + "$";
   if (/\s/.test(v)) v = `"${v}"`;
   const prefix = cond.field === "biloxi" ? "bil:" : cond.field === "english" ? "en:" : "";
-  return prefix + v;
+  return prefix + (cond.strict ? "=" : "") + v;
 }
 
 function rowsToQuery() {
   const filled = rows.filter(r => r.value.trim());
   // A single scope-wide "contains" row is just a plain search.
-  if (filled.length === 1 && filled[0].field === "default" &&
+  if (filled.length === 1 && filled[0].field === "default" && !filled[0].strict &&
       filled[0].op === "contains" && isPlainQuery(filled[0].value.trim())) {
     return filled[0].value.trim();
   }
@@ -764,6 +830,9 @@ function renderRows() {
       <select data-key="op" aria-label="Operator">${optionsHtml(OP_OPTIONS, row.op)}</select>
       <input data-key="value" class="adv-value" type="text" value="${escapeHtml(row.value)}"
              placeholder="e.g. ak, ni, tree, a*ni" aria-label="Value" />
+      <label class="adv-exact" title="When unticked, “a” also matches “ą”">
+        <input data-key="strict" type="checkbox"${row.strict ? " checked" : ""} /> Match diacritics
+      </label>
       <button type="button" class="adv-remove" aria-label="Remove condition">✕</button>
     </div>`).join("");
 }
@@ -785,7 +854,8 @@ function rowEdit(e) {
   const rowEl = e.target.closest('.adv-row');
   const key = e.target.dataset.key;
   if (!rowEl || !key) return;
-  rows[Number(rowEl.dataset.i)][key] = e.target.value;
+  rows[Number(rowEl.dataset.i)][key] =
+    e.target.type === "checkbox" ? e.target.checked : e.target.value;
   onRowsChanged();
 }
 advRows.addEventListener('input', rowEdit);
@@ -825,7 +895,7 @@ document.addEventListener('click', e => {
   searchInput.value = entry.headword;
   syncRowsFromQuery();
   setScope("both");
-  history.pushState(null, "", stateUrl(entry.headword, strictToggle.checked, "both", id));
+  history.pushState(null, "", stateUrl(entry.headword, "both", id));
   runSearch();
   flashEntry(id);
 });
