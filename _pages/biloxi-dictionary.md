@@ -87,7 +87,8 @@ Welcome to the digital Biloxi dictionary, a work in progress based on data from 
     min-width: 140px;
   }
 
-  /* Known issues: collapsed by default, same text arrow as the other toggles. */
+  /* Known issues: collapsed by default, with the native disclosure triangle
+     like the other toggles. */
   .known-issues {
     margin: 0 0 1rem;
     color: var(--global-text-color-light);
@@ -95,21 +96,7 @@ Welcome to the digital Biloxi dictionary, a work in progress based on data from 
   }
 
   .known-issues summary {
-    display: inline-block;
-    list-style: none;
     cursor: pointer;
-  }
-
-  .known-issues summary::-webkit-details-marker {
-    display: none;
-  }
-
-  .known-issues summary::after {
-    content: " ▾";
-  }
-
-  .known-issues[open] summary::after {
-    content: " ▴";
   }
 
   .known-issues ul {
@@ -220,6 +207,27 @@ Welcome to the digital Biloxi dictionary, a work in progress based on data from 
     transition: background 0.15s;
   }
 
+  /* Triangle matching the native disclosure marker: points right, turns
+     down when the panel is open. Drawn as a shape (not a ▶ character) so it
+     rotates about its own centre instead of drifting down with the glyph's
+     line box. */
+  #adv-toggle::before {
+    content: "";
+    display: inline-block;
+    width: 0.5em;
+    height: 0.58em;
+    margin-right: 0.45em;
+    vertical-align: -0.02em;
+    background: currentColor;
+    clip-path: polygon(0 0, 100% 50%, 0 100%);
+    transform-origin: 50% 50%;
+    transition: transform 0.15s;
+  }
+
+  #adv-toggle[aria-expanded="true"]::before {
+    transform: rotate(90deg);
+  }
+
   #adv-toggle:hover {
     background: rgba(85, 97, 63, 0.15);
   }
@@ -318,24 +326,11 @@ Welcome to the digital Biloxi dictionary, a work in progress based on data from 
     line-height: 1.6;
   }
 
-  /* Same text arrow as the Advanced toggle instead of the native marker. */
+  /* Native disclosure triangle (right when closed, down when open), as on
+     the Ka'apor FST page. */
   .adv-help summary {
-    display: inline-block;
-    list-style: none;
     cursor: pointer;
     color: var(--global-text-color);
-  }
-
-  .adv-help summary::-webkit-details-marker {
-    display: none;
-  }
-
-  .adv-help summary::after {
-    content: " ▾";
-  }
-
-  .adv-help[open] summary::after {
-    content: " ▴";
   }
 
   .adv-help[open] summary {
@@ -374,7 +369,7 @@ Welcome to the digital Biloxi dictionary, a work in progress based on data from 
 
 <div id="search-row">
   <input id="search" placeholder="Search for a Biloxi word, conjugated form, or English translation..." />
-  <button type="button" id="adv-toggle" aria-expanded="false" aria-controls="adv-panel">Advanced ▾</button>
+  <button type="button" id="adv-toggle" aria-expanded="false" aria-controls="adv-panel">Advanced</button>
 </div>
 
 <div id="adv-panel" hidden>
@@ -1010,7 +1005,6 @@ function onRowsChanged() {
 function setPanelOpen(open) {
   advPanel.hidden = !open;
   advToggle.setAttribute('aria-expanded', String(open));
-  advToggle.textContent = open ? "Advanced ▴" : "Advanced ▾";
 }
 
 advToggle.addEventListener('click', () => setPanelOpen(advPanel.hidden));
