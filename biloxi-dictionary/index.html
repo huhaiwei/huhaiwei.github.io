@@ -34,14 +34,14 @@
 
   <p>Welcome to the digital Biloxi dictionary, a work in progress based on data from Kaufman’s (2020) <em>Kadakathi Tanêks-Tąyosą</em>. You can search for Biloxi words or their English translations below.</p>
 
-  <blockquote>
-    <p><strong>Outstanding issues:</strong></p>
-    <ul>
-      <li>Ofo cognates occasionally appear in English definitions (e.g. <em>adê</em>).</li>
-      <li>A few letter-section headers appear as entries (e.g. <em>DDdd</em>).</li>
-      <li>Some entries have no source listed.</li>
-    </ul>
-  </blockquote>
+  <details class="known-issues">
+  <summary>Known issues (3)</summary>
+  <ul>
+    <li>Ofo cognates occasionally appear in English definitions (e.g. <i>adê</i>).</li>
+    <li>A few letter-section headers appear as entries (e.g. <i>DDdd</i>).</li>
+    <li>Some entries have no source listed.</li>
+  </ul>
+</details>
 
   <style>
   /* Search box and Advanced toggle share one row; the box fills the width
@@ -86,6 +86,52 @@
     font-variant: small-caps;
     letter-spacing: 0.05em;
     color: var(--global-text-color-light);
+  }
+
+  /* Part of speech / domain labels: click to filter by them. */
+  .dict-label {
+    color: inherit;
+    text-decoration: none;
+    cursor: pointer;
+  }
+
+  .dict-label:hover {
+    color: var(--global-theme-color);
+    text-decoration: underline dotted;
+  }
+
+  .adv-row .adv-label-value {
+    flex: 1;
+    min-width: 140px;
+  }
+
+  /* Known issues: collapsed by default, same text arrow as the other toggles. */
+  .known-issues {
+    margin: 0 0 1rem;
+    color: var(--global-text-color-light);
+    font-size: 0.9em;
+  }
+
+  .known-issues summary {
+    display: inline-block;
+    list-style: none;
+    cursor: pointer;
+  }
+
+  .known-issues summary::-webkit-details-marker {
+    display: none;
+  }
+
+  .known-issues summary::after {
+    content: " ▾";
+  }
+
+  .known-issues[open] summary::after {
+    content: " ▴";
+  }
+
+  .known-issues ul {
+    margin: 6px 0 0;
   }
 
   .dict-source { 
@@ -357,8 +403,9 @@
   </div>
   <details class="adv-help">
     <summary>How to search</summary>
-    <p>All conditions must match.</p>
+    <p>All conditions must match, but not necessarily in the same sense of an entry: <code>pos:v en:fire</code> finds <i>adê</i>, a verb (“to blaze, burn”) that also has the noun sense “fire”.</p>
     <p>Wildcards: <code>*</code> any letters, <code>?</code> one letter (e.g. <code>a*ni</code>, <code>t?k</code>).</p>
+    <p>Click a part of speech or domain in a result to filter by it.</p>
     <p>Diacritics are ignored (“a” also matches “ą”) unless you tick <b>Match diacritics</b>.</p>
     <p><b>Shortcut:</b> the search box shows the typed equivalent of these conditions, which you can also type directly:</p>
     <table class="adv-syntax">
@@ -368,6 +415,8 @@
       <tr><td><code>"table knife"</code></td><td>phrase</td></tr>
       <tr><td><code>bil:</code> / <code>en:</code></td><td>Biloxi / English field</td></tr>
       <tr><td><code>=ǫ</code></td><td>match diacritics</td></tr>
+      <tr><td><code>pos:v</code> / <code>pos:v,adj</code></td><td>part of speech (either of a list)</td></tr>
+      <tr><td><code>dom:zool</code></td><td>semantic domain</td></tr>
     </table>
   </details>
 </div>
@@ -477,7 +526,12 @@ function buildIndex(strict) {
       entry,
       fields,
       fieldsByKey: Object.fromEntries(fields.map(f => [f.key, f])),
-      sortKey: fold(entry.headword, false).text
+      sortKey: fold(entry.headword, false).text,
+      // Lowercased labels per definition, for pos:/dom: filters.
+      labels: entry.definitions.map(d => ({
+        pos: (d.part_of_speech || "").toLowerCase(),
+        dom: (d.domain || "").toLowerCase()
+      }))
     };
   });
 }
@@ -490,10 +544,16 @@ function buildIndex(strict) {
 //   ^ten$    whole word "ten"             a*ni    * = any letters, ? = one letter
 //   "a b"    phrase (quotes group words)  bil:x / en:x   search only that field
 //   =ǫdǫ     exact diacritics for this condition (default: "a" matches "ą")
+//   pos:v    part of speech (pos:v,adj = either)   dom:zool   semantic domain
 // Conditions without a field prefix use the scope buttons. Order within a
 // condition is prefix, =, then the value: bil:=^ǫ*ni$
-const OP_RE = /[\^$*?"]|(^|\s)(bil|en):|(^|\s|:)=/i;
+//
+// All conditions are checked against the whole entry, not one sense: they
+// may be met by different definitions. pos:v en:fire finds adê, whose verb
+// sense is "To blaze, burn" and whose noun sense is "Fire, blaze".
+const OP_RE = /[\^$*?"]|(^|\s)(bil|en|pos|dom):|(^|\s|:)=/i;
 const isPlainQuery = text => !OP_RE.test(text);
+const LABEL_FIELDS = ["pos", "dom"];
 
 function parseQuery(raw) {
   const text = (raw || "").normalize("NFC").trim();
@@ -501,11 +561,18 @@ function parseQuery(raw) {
   if (isPlainQuery(text)) return [{ field: "default", op: "contains", strict: false, value: text }];
 
   const conds = [];
-  const tokenRe = /(?:(bil|en):)?(=)?(?:"([^"]*)"?|(\S+))/gi;
+  const tokenRe = /(?:(bil|en|pos|dom):)?(=)?(?:"([^"]*)"?|(\S+))/gi;
   let m;
   while ((m = tokenRe.exec(text))) {
     let value = m[3] !== undefined ? m[3] : m[4];
-    const field = !m[1] ? "default" : m[1].toLowerCase() === "bil" ? "biloxi" : "english";
+    const prefix = (m[1] || "").toLowerCase();
+    if (LABEL_FIELDS.includes(prefix)) {
+      // pos:v,adj / dom:zool: a list of labels, any of which may match.
+      const values = value.toLowerCase().split(",").map(v => v.trim()).filter(Boolean);
+      if (values.length) conds.push({ field: prefix, op: "is", strict: false, value: values.join(",") });
+      continue;
+    }
+    const field = !prefix ? "default" : prefix === "bil" ? "biloxi" : "english";
     let strict = Boolean(m[2]);
     let starts = false, ends = false;
     if (value.startsWith("^")) { starts = true; value = value.slice(1); }
@@ -588,12 +655,17 @@ const SCOPE_KINDS = {
 // the index. Both copies list the same entries and fields in the same order,
 // and their highlight offsets refer to the same original text.
 function search(rawQuery, scope) {
-  const conds = parseQuery(rawQuery).map(c => ({
+  const parsed = parseQuery(rawQuery);
+  const labelConds = parsed.filter(c => LABEL_FIELDS.includes(c.field))
+    .map(c => ({ field: c.field, values: c.value.split(",") }));
+  const conds = parsed.filter(c => !LABEL_FIELDS.includes(c.field)).map(c => ({
     re: compileCondition(c, c.strict),
     idx: c.strict ? indexes.strict : indexes.loose,
     kinds: SCOPE_KINDS[c.field === "default" ? scope : c.field] || SCOPE_KINDS.both
   }));
-  if (conds.length === 0) return indexes.loose.map(item => ({ item, hits: {} }));
+  if (conds.length === 0 && labelConds.length === 0) {
+    return indexes.loose.map(item => ({ item, hits: {} }));
+  }
 
   const results = [];
   for (let i = 0; i < indexes.loose.length; i++) {
@@ -602,6 +674,21 @@ function search(rawQuery, scope) {
     let bestField = null;
     const hits = {};
     let allMatched = true;
+
+    // Label filters: some definition of the entry carries one of the labels.
+    // Matching labels are highlighted ("label:pos0" = definition 0's POS).
+    for (const lc of labelConds) {
+      let found = false;
+      item.labels.forEach((l, d) => {
+        if (lc.values.includes(l[lc.field])) {
+          found = true;
+          hits[`label:${lc.field}${d}`] = true;
+        }
+      });
+      if (!found) { allMatched = false; break; }
+    }
+    if (!allMatched) continue;
+
     for (const cond of conds) {
       let found = false;
       for (const f of cond.idx[i].fields) {
@@ -624,11 +711,47 @@ function search(rawQuery, scope) {
 
   // Within a tier, a match in a shorter field is more relevant (a gloss of
   // just "Ten" beats a long sentence containing "ten"), then alphabetical.
+  // (Filter-only searches have no text match, so no tier or field.)
+  const fieldLength = r => (r.field ? r.field.text.length : 0);
   results.sort((a, b) =>
     a.tier - b.tier ||
-    a.field.text.length - b.field.text.length ||
+    fieldLength(a) - fieldLength(b) ||
     a.item.sortKey.localeCompare(b.item.sortKey));
   return results;
+}
+
+// LABEL NAMES, from the dictionary's abbreviation list where it gives one.
+const LABEL_NAMES = {
+  pos: {
+    n: "noun", np: "proper noun", v: "verb", adj: "adjective", adv: "adverb",
+    var: "variant", part: "particle", dir: "directional", loc: "locative",
+    exclam: "exclamation", pron: "pronoun", conj: "conjunction", num: "numerical",
+    pref: "prefix", suf: "suffix", pos: "positional classifier", interj: "interjection",
+    dem: "demonstrative", meas: "measure", quant: "quantifier", evid: "evidential",
+    imper: "imperative"
+  },
+  dom: {
+    zool: "zoological", anat: "anatomical", bot: "botanical", myth: "mythological",
+    astr: "astronomical", med: "medicinal", dir: "directional", loc: "locative",
+    meas: "measure", evid: "evidential"
+  }
+};
+
+function labelName(field, code) {
+  const name = LABEL_NAMES[field][code];
+  const display = field === "dom" ? code.toUpperCase() : code;
+  return name ? `${display} (${name})` : display;
+}
+
+// Labels present in the data, most frequent first, with counts.
+function labelCounts(field) {
+  const counts = new Map();
+  for (const item of indexes.loose) {
+    for (const code of new Set(item.labels.map(l => l[field]).filter(Boolean))) {
+      counts.set(code, (counts.get(code) || 0) + 1);
+    }
+  }
+  return [...counts].sort((a, b) => b[1] - a[1]);
 }
 
 // RENDER
@@ -674,9 +797,17 @@ function render(results, query) {
     const { entry, fieldsByKey } = item;
     const show = key => highlight(fieldsByKey[key].src, hits[key]);
 
+    // Labels are links that add a pos:/dom: filter; matched ones are marked.
+    const labelLink = (field, value, i, cls) => {
+      const code = value.toLowerCase();
+      const inner = escapeHtml(value);
+      const shown = hits[`label:${field}${i}`] ? `<mark>${inner}</mark>` : inner;
+      return `<a class="dict-label ${cls}" data-filter="${field}:${escapeHtml(code)}"
+        title="Filter by ${escapeHtml(labelName(field, code))}">${shown}</a>`;
+    };
     const definitionsHtml = entry.definitions.map((d, i) => {
-      const pos = d.part_of_speech ? `<b>${escapeHtml(d.part_of_speech)}</b>` : '';
-      const domain = d.domain ? ` <span class="dict-domain">${escapeHtml(d.domain)}</span>` : '';
+      const pos = d.part_of_speech ? `<b>${labelLink("pos", d.part_of_speech, i, "")}</b>` : '';
+      const domain = d.domain ? ` ${labelLink("dom", d.domain, i, "dict-domain")}` : '';
       const label = pos || domain ? `${pos}${domain}: ` : '';
       return `<li>${label}${show("def" + i)}</li>`;
     }).join('');
@@ -816,7 +947,11 @@ document.getElementById('scope-bar').addEventListener('click', e => {
 // The rows and the search box are two views of the same query: editing a row
 // rewrites the search box in operator syntax, and typing in the search box
 // rebuilds the rows.
-const FIELD_OPTIONS = [["default", "Scope"], ["biloxi", "Biloxi"], ["english", "English"]];
+const FIELD_OPTIONS = [
+  ["default", "Scope"], ["biloxi", "Biloxi"], ["english", "English"],
+  ["pos", "Part of speech"], ["dom", "Domain"]
+];
+const isLabelField = field => LABEL_FIELDS.includes(field);
 const OP_OPTIONS = [
   ["contains", "contains"], ["starts", "starts with"],
   ["ends", "ends with"], ["word", "whole word"]
@@ -827,6 +962,7 @@ let rows = [blankRow()];
 function condToToken(cond) {
   let v = cond.value.replace(/"/g, "").trim();
   if (!v) return "";
+  if (isLabelField(cond.field)) return `${cond.field}:${v.replace(/\s+/g, "")}`;
   if (cond.op === "starts" || cond.op === "word") v = "^" + v;
   if (cond.op === "ends" || cond.op === "word") v = v + "$";
   if (/\s/.test(v)) v = `"${v}"`;
@@ -857,8 +993,21 @@ function optionsHtml(options, selected) {
   }).join("");
 }
 
+// Value choices for a part-of-speech / domain row, plus the row's current
+// value if it is not one of them (e.g. a typed list such as "v,adj").
+function labelOptions(field, current) {
+  const options = labelCounts(field).map(([code, n]) => [code, `${labelName(field, code)} · ${n}`]);
+  if (current && !options.some(([code]) => code === current)) options.unshift([current, current]);
+  return options;
+}
+
 function renderRows() {
-  advRows.innerHTML = rows.map((row, i) => `
+  advRows.innerHTML = rows.map((row, i) => isLabelField(row.field) ? `
+    <div class="adv-row" data-i="${i}">
+      <select data-key="field" aria-label="Field">${optionsHtml(FIELD_OPTIONS, row.field)}</select>
+      <select data-key="value" class="adv-label-value" aria-label="Value">${optionsHtml(labelOptions(row.field, row.value), row.value)}</select>
+      <button type="button" class="adv-remove" aria-label="Remove condition">✕</button>
+    </div>` : `
     <div class="adv-row" data-i="${i}">
       <select data-key="field" aria-label="Field">${optionsHtml(FIELD_OPTIONS, row.field)}</select>
       <select data-key="op" aria-label="Operator">${optionsHtml(OP_OPTIONS, row.op)}</select>
@@ -888,8 +1037,21 @@ function rowEdit(e) {
   const rowEl = e.target.closest('.adv-row');
   const key = e.target.dataset.key;
   if (!rowEl || !key) return;
-  rows[Number(rowEl.dataset.i)][key] =
-    e.target.type === "checkbox" ? e.target.checked : e.target.value;
+  const row = rows[Number(rowEl.dataset.i)];
+  const wasLabel = isLabelField(row.field);
+  row[key] = e.target.type === "checkbox" ? e.target.checked : e.target.value;
+  // Switching between a text field and a label field swaps the controls.
+  if (key === "field" && (wasLabel || isLabelField(row.field))) {
+    if (isLabelField(row.field)) {
+      row.value = (labelCounts(row.field)[0] || [""])[0];
+      row.op = "is";
+      row.strict = false;
+    } else {
+      row.value = "";
+      row.op = "contains";
+    }
+    renderRows();
+  }
   onRowsChanged();
 }
 advRows.addEventListener('input', rowEdit);
@@ -915,6 +1077,26 @@ document.getElementById('adv-clear').addEventListener('click', () => {
   renderRows();
   onRowsChanged();
   searchInput.focus();
+});
+
+// LABEL FILTERS: clicking a part of speech or domain in a result adds it as
+// a pos:/dom: condition (Back removes it again).
+document.addEventListener('click', e => {
+  const link = e.target.closest('a[data-filter]');
+  if (!link) return;
+  e.preventDefault();
+  const token = link.dataset.filter;
+  const tokens = searchInput.value.trim().split(/\s+/).filter(Boolean);
+  if (!tokens.some(t => t.toLowerCase() === token)) {
+    // Keep a plain multi-word query together as a phrase.
+    const current = searchInput.value.trim();
+    const base = current && isPlainQuery(current) && /\s/.test(current) ? `"${current}"` : current;
+    searchInput.value = (base ? base + " " : "") + token;
+  }
+  syncRowsFromQuery();
+  history.pushState(null, "", stateUrl(searchInput.value, scope));
+  runSearch();
+  window.scrollTo({ top: searchInput.getBoundingClientRect().top + window.scrollY - 120, behavior: 'smooth' });
 });
 
 // NAVIGATION: related entries search for the target headword, keeping the
