@@ -37,8 +37,9 @@
   <blockquote>
     <p><strong>Outstanding issues:</strong></p>
     <ul>
-      <li>PDF parsing failing at certain multi-line entries.</li>
-      <li>Certain “parts of speech” not recognised as such (DIR/LOC, prefixes, etc).</li>
+      <li>Ofo cognates occasionally appear in English definitions (e.g. <em>adê</em>).</li>
+      <li>A few letter-section headers appear as entries (e.g. <em>DDdd</em>).</li>
+      <li>Some entries have no source listed.</li>
     </ul>
   </blockquote>
 
@@ -77,6 +78,14 @@
 
   .dict-entry h3 { 
     margin: 0 0 10px 0; 
+  }
+
+  /* Semantic domain (ZOOL, BOT…), small caps as in the source dictionary. */
+  .dict-domain {
+    text-transform: lowercase;
+    font-variant: small-caps;
+    letter-spacing: 0.05em;
+    color: var(--global-text-color-light);
   }
 
   .dict-source { 
@@ -665,9 +674,12 @@ function render(results, query) {
     const { entry, fieldsByKey } = item;
     const show = key => highlight(fieldsByKey[key].src, hits[key]);
 
-    const definitionsHtml = entry.definitions.map((d, i) =>
-      `<li><b>${escapeHtml(d.part_of_speech)}</b>: ${show("def" + i)}</li>`
-    ).join('');
+    const definitionsHtml = entry.definitions.map((d, i) => {
+      const pos = d.part_of_speech ? `<b>${escapeHtml(d.part_of_speech)}</b>` : '';
+      const domain = d.domain ? ` <span class="dict-domain">${escapeHtml(d.domain)}</span>` : '';
+      const label = pos || domain ? `${pos}${domain}: ` : '';
+      return `<li>${label}${show("def" + i)}</li>`;
+    }).join('');
 
     let conjugationHtml = '';
     if (entry.conjugation && Object.keys(entry.conjugation).length > 0) {
