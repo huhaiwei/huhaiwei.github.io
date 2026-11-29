@@ -47,8 +47,9 @@ import pdfplumber
 # Configuration
 # ---------------------------------------------------------------------------
 
-PDF_PATH    = Path("/mnt/user-data/uploads/Kaufman_2020_Biloxi_Dictionary.pdf")
-OUTPUT_PATH = Path("/mnt/user-data/outputs/biloxi_dictionary.json")
+REPO_ROOT   = Path(__file__).resolve().parent.parent
+PDF_PATH    = REPO_ROOT / "assets/pdf/Kaufman 2020 Biloxi Dictionary.pdf"
+OUTPUT_PATH = REPO_ROOT / "assets/json/biloxi_dictionary.json"
 
 START_PAGE = 55   # first page of Biloxi-English dictionary section
 END_PAGE   = 257  # last page (exclusive of index/appendices)
@@ -65,11 +66,29 @@ ANCHOR_TOL   = 6                     # ± pt
 
 MIN_HW_SIZE  = 11.5   # minimum bold font size for headword detection
 
-# Recognised POS tokens (without trailing dot)
+# Recognised POS tokens (without trailing dot). Usually italic, but some
+# entries set them in regular type (e.g. "a-, pref.").
 POS_TOKENS = {
-    "n", "v", "adj", "adv", "interj", "pref", "suf",
+    "n", "np", "v", "adj", "adv", "interj", "pref", "suf", "suff",
     "conj", "prep", "pron", "num", "part", "var",
+    "exclam", "inter", "dem", "imper", "quant", "instr", "voc",
+    "loc", "dir", "meas",
 }
+POS_ALIASES = {"suff": "suf"}
+
+# Small-caps labels (regular font, ~9.5 pt), per the dictionary's
+# abbreviation list. Grammatical labels give the part of speech; domain
+# labels give the semantic domain of the sense.
+GRAM_LABELS = {
+    "LOC", "DIR", "NUM", "PART", "POS", "EXCLAM", "INTERJ", "INTER",
+    "MEAS", "EVID", "COLL", "CONJ", "DEM", "QUANT",
+}
+DOMAIN_LABELS = {"ZOOL", "ANAT", "BOT", "ASTR", "MYTH", "MED", "ARCH"}
+SMALL_CAPS_MAX_SIZE = 10.5
+
+# Citation keys whose citations are sources (Dorsey-Swanton, Dorsey's
+# notes, Gatschet, Haas). "O." introduces an Ofo cognate, not a source.
+SOURCE_CITE_KEYS = ("DS.", "D.", "G.", "H.")
 
 # Conjugation pronoun labels -> JSON key
 CONJ_MAP = {
@@ -102,6 +121,14 @@ def is_wingdings(tok):
 def is_body(tok):
     fn = tok.get("fontname", "")
     return "Bold" not in fn and "Italic" not in fn and "Wingdings" not in fn
+
+def is_small_caps(tok):
+    """Small-caps labels like LOC, ZOOL: regular font, small, all capitals."""
+    return (
+        is_body(tok)
+        and tok.get("size", 99) < SMALL_CAPS_MAX_SIZE
+        and re.fullmatch(r"[A-Z]{2,}\.?", tok["text"]) is not None
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -270,7 +297,9 @@ def find_entry_positions(tokens):
 def reconstruct_headword(tokens, start_idx):
     """
     Starting from start_idx, concatenate consecutive bold tokens on the same
-    baseline to produce the full headword string.
+    baseline to produce the full headword string. Tokens on one baseline are
+    only split at space glyphs, so they are rejoined with spaces
+    ("Amą Dê", not "AmąDê").
     """
     baseline = tokens[start_idx]["top"]
     parts = []
@@ -284,7 +313,7 @@ def reconstruct_headword(tokens, start_idx):
             i += 1
         else:
             break
-    return "".join(parts).strip(" ,.")
+    return " ".join(parts).strip(" ,.")
 
 
 def build_headword_map(tokens):
@@ -331,25 +360,57 @@ def build_ref_resolver(headword_to_id):
 
 def extract_source(tokens):
     """
-    Scan token list for 'DS.' followed by page numbers.
-    Returns e.g. 'DS. 169' or 'DS. 242, 275', or None.
+    Collect source citations (DS., D., G., H.) from an entry.
+
+    A citation is the key plus the rest of its line, so the bold number of
+    the next sense ("2." on the following line) is never read as a page.
+    DS. citations are normalised to page lists; the others keep their text.
+    Returns e.g. 'DS. 169', 'DS. 242, 275', 'DS. 169; D. ade´yè 90 H 32',
+    or None.
     """
+    def same_line(a, b):
+        return a["page_num"] == b["page_num"] and abs(a["top"] - b["top"]) <= 2.0
+
+    citations = []
     for i, tok in enumerate(tokens):
+        if tok["text"] not in SOURCE_CITE_KEYS or not is_body(tok):
+            continue
+        parts = []
+        j = i + 1
+        while (j < len(tokens)
+               and same_line(tokens[j], tok)
+               and not is_bold(tokens[j])
+               and not is_wingdings(tokens[j])):
+            parts.append(tokens[j]["text"])
+            j += 1
         if tok["text"] == "DS.":
+            # Only the page numbers directly after "DS." ("DS. 112; D. …"
+            # must not pick up the D. citation's numbers).
             nums = []
-            j = i + 1
-            while j < len(tokens):
-                t = tokens[j]["text"]
-                if re.match(r"^\d+[,.]?$", t):
-                    nums.append(t.rstrip(",."))
-                    j += 1
-                elif t == ",":
-                    j += 1
-                else:
+            for p in parts:
+                if not re.fullmatch(r"\d+[,.;]?|,", p):
                     break
-            if nums:
-                return "DS. " + ", ".join(nums)
-    return None
+                if p != ",":
+                    nums.append(p.strip(",.;"))
+                if p.endswith((".", ";")):
+                    break
+            cite = "DS. " + ", ".join(nums) if nums else None
+        else:
+            # D./G./H. only start a citation at the beginning of a line;
+            # elsewhere they are inline references like "(… G. 100)".
+            if i > 0 and same_line(tokens[i - 1], tok):
+                continue
+            cite = (tok["text"] + " " + " ".join(parts)).strip(" ,.") if parts else None
+        if cite and cite not in citations:
+            citations.append(cite)
+    # Merge per-sense DS. citations into one page list, listed first.
+    ds_pages = []
+    for c in citations:
+        if c.startswith("DS. "):
+            ds_pages += [p for p in c[4:].split(", ") if p not in ds_pages]
+    others = [c for c in citations if not c.startswith("DS.")]
+    merged = (["DS. " + ", ".join(ds_pages)] if ds_pages else []) + others
+    return "; ".join(merged) or None
 
 
 # ---------------------------------------------------------------------------
@@ -392,10 +453,11 @@ def parse_sense_block(sense_tokens, conjugation, related_entries, resolve_ref):
       tokens are collected as the surface form of the referent and resolved
       to an entry id via resolve_ref().
 
-    Returns {part_of_speech: str, text: str} or None.
+    Returns {part_of_speech: str, domain: str|None, text: str} or None.
     Mutates conjugation and related_entries in place.
     """
     pos_text    = ""
+    domain      = None
     def_parts   = []
     in_conj     = False
     in_arrow    = False
@@ -404,7 +466,9 @@ def parse_sense_block(sense_tokens, conjugation, related_entries, resolve_ref):
 
     def flush_arrow():
         if arrow_parts:
-            ref_text = "".join(arrow_parts)
+            # Tokens are split at spaces, so rejoin with spaces to match
+            # multi-word headwords ("įsu kaki").
+            ref_text = " ".join(arrow_parts)
             ref_id = resolve_ref(ref_text)
             if ref_id and ref_id not in related_entries:
                 related_entries.append(ref_id)
@@ -481,11 +545,31 @@ def parse_sense_block(sense_tokens, conjugation, related_entries, resolve_ref):
                 i += 1
                 continue
 
-        # ── Part-of-speech (italic token before definition) ──────────────
-        if is_italic(tok) and not pos_text:
-            tag = txt.rstrip(".")
-            if tag.lower() in POS_TOKENS:
-                pos_text = tag
+        # ── Small-caps labels (LOC, DIR, NUM… / ZOOL, BOT…) ──────────────
+        # A grammatical label is the part of speech unless one was already
+        # given (e.g. "n. MEAS."), in which case it is kept as the domain.
+        if is_small_caps(tok):
+            label = txt.rstrip(".")
+            if label in GRAM_LABELS and not pos_text:
+                pos_text = label.lower()
+                i += 1
+                continue
+            if (label in DOMAIN_LABELS or label in GRAM_LABELS) and not domain:
+                domain = label
+                i += 1
+                continue
+
+        # ── Part-of-speech tag ───────────────────────────────────────────
+        # Italic anywhere before a POS is found; in regular type only right
+        # after the headword (nothing but punctuation so far) and lowercase,
+        # so a definition starting "Part of…" is not mistaken for a tag.
+        if not pos_text:
+            tag = txt.rstrip(".,")
+            at_start = all(p in (",", ".", ";") for p in def_parts)
+            if tag.lower() in POS_TOKENS and (
+                    is_italic(tok) or (at_start and is_body(tok) and tag == tag.lower())):
+                tag = tag.lower()
+                pos_text = POS_ALIASES.get(tag, tag)
                 i += 1
                 continue
 
@@ -540,10 +624,10 @@ def parse_sense_block(sense_tokens, conjugation, related_entries, resolve_ref):
     def_text = re.sub(r"^[\s,\.;]+", "", def_text)
     def_text = re.sub(r"[\s,\.;]+$", "", def_text)
 
-    if not pos_text and not def_text:
+    if not pos_text and not def_text and not domain:
         return None
 
-    return {"part_of_speech": pos_text, "text": def_text}
+    return {"part_of_speech": pos_text, "domain": domain, "text": def_text}
 
 
 # ---------------------------------------------------------------------------
@@ -598,6 +682,16 @@ def parse_entry(hw_text, entry_tokens, headword_to_id, resolve_ref):
         )
         if defn:
             result["definitions"].append(defn)
+
+    # "same as X, gloss" is a cross-reference like "var. of X, gloss":
+    # mark it as a variant and link X when it is an exact headword.
+    for defn in result["definitions"]:
+        m = re.match(r"same as (.+?)(?:,|$)", defn["text"])
+        if not defn["part_of_speech"] and m:
+            defn["part_of_speech"] = "var"
+            ref_id = headword_to_id.get(m.group(1).strip())
+            if ref_id and ref_id not in result["related_entries"]:
+                result["related_entries"].append(ref_id)
 
     return result
 
@@ -665,7 +759,7 @@ def main():
     print(f"  Entries with definitions  : {with_defs:,}")
     print(f"  Entries with conjugation  : {with_conj:,}")
     print(f"  Entries with cross-refs   : {with_refs:,}")
-    print(f"  Entries with DS. source   : {with_source:,}")
+    print(f"  Entries with a source     : {with_source:,}")
     print(f"  Inalienable (his/her)     : {inalienable:,}")
     print(f"  Gender-speech markers     : {gendered:,}")
 

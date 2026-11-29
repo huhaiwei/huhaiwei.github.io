@@ -17,8 +17,9 @@ permalink: /biloxi-dictionary/
 Welcome to the digital Biloxi dictionary, a work in progress based on data from Kaufman's (2020) *Kadakathi Tanêks-Tąyosą*. You can search for Biloxi words or their English translations below. 
 
 > **Outstanding issues:**
-> * PDF parsing failing at certain multi-line entries.
-> * Certain "parts of speech" not recognised as such (DIR/LOC, prefixes, etc).
+> * Ofo cognates occasionally appear in English definitions (e.g. *adê*).
+> * A few letter-section headers appear as entries (e.g. *DDdd*).
+> * Some entries have no source listed.
 
 <style>
   /* Search box and Advanced toggle share one row; the box fills the width
@@ -55,6 +56,14 @@ Welcome to the digital Biloxi dictionary, a work in progress based on data from 
 
   .dict-entry h3 { 
     margin: 0 0 10px 0; 
+  }
+
+  /* Semantic domain (ZOOL, BOT…), small caps as in the source dictionary. */
+  .dict-domain {
+    text-transform: lowercase;
+    font-variant: small-caps;
+    letter-spacing: 0.05em;
+    color: var(--global-text-color-light);
   }
 
   .dict-source { 
@@ -643,9 +652,12 @@ function render(results, query) {
     const { entry, fieldsByKey } = item;
     const show = key => highlight(fieldsByKey[key].src, hits[key]);
 
-    const definitionsHtml = entry.definitions.map((d, i) =>
-      `<li><b>${escapeHtml(d.part_of_speech)}</b>: ${show("def" + i)}</li>`
-    ).join('');
+    const definitionsHtml = entry.definitions.map((d, i) => {
+      const pos = d.part_of_speech ? `<b>${escapeHtml(d.part_of_speech)}</b>` : '';
+      const domain = d.domain ? ` <span class="dict-domain">${escapeHtml(d.domain)}</span>` : '';
+      const label = pos || domain ? `${pos}${domain}: ` : '';
+      return `<li>${label}${show("def" + i)}</li>`;
+    }).join('');
 
     let conjugationHtml = '';
     if (entry.conjugation && Object.keys(entry.conjugation).length > 0) {
