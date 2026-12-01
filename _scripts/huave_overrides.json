@@ -1,0 +1,3 @@
+{
+  "_readme": "Hand corrections for huave_extract.py, keyed by entry id (see huave_review.tsv). Each value replaces those top-level fields of the entry (e.g. headword_sil, headword, senses, subentries) and clears its flags; null deletes the entry. Keys starting with _ are ignored."
+}

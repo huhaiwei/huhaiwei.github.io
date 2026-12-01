@@ -1,0 +1,14 @@
+# Decisions on individual word types, SIL spelling (lowercase) -> action.  Tab-separated.
+#   keep     leave the SIL (Spanish) spelling as printed
+#   convert  apply the normal rules even if the lexicon lists the SIL spelling
+#   set      use the given new spelling (3rd column)
+# form	action	new_form	note
+calle	keep		Spanish loan; lexicon lists this spelling
+carret	keep		Spanish loan (carreta); lexicon lists this spelling
+casa	keep		Spanish loan; lexicon lists casa and kasa (spelling choice open)
+cada	keep		Spanish word; lexicon lists this spelling
+cajon	keep		Spanish loan (cajón)
+creer	keep		Spanish loan
+cuenta	keep		Spanish loan
+micuerpo	keep		mi- + Spanish cuerpo
+micuenta	keep		mi- + Spanish cuenta (unadapted loan)
