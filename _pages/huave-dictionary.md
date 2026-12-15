@@ -446,6 +446,54 @@ Welcome to the digital Huave dictionary of San Mateo del Mar, a work in progress
     cursor: help;
   }
 
+  /* Generated conjugation table: small, borderless, scrolls on narrow screens. */
+  .dict-paradigm {
+    margin-top: 12px;
+    font-size: 0.85em;
+  }
+
+  .dict-paradigm summary {
+    cursor: pointer;
+    color: var(--global-text-color-light);
+  }
+
+  .dict-paradigm-scroll {
+    overflow-x: auto;
+    margin-top: 6px;
+  }
+
+  .dict-paradigm table {
+    border-collapse: collapse;
+    margin: 0;
+    width: auto;
+  }
+
+  .dict-paradigm th, .dict-paradigm td {
+    border: none;
+    padding: 3px 14px 3px 0;
+    text-align: left;
+    white-space: nowrap;
+  }
+
+  .dict-paradigm th {
+    font-weight: normal;
+    color: var(--global-text-color-light);
+  }
+
+  .dict-paradigm thead th {
+    border-bottom: 1px solid var(--global-divider-color);
+  }
+
+  .dict-paradigm .alt-form {
+    color: var(--global-text-color-light);
+  }
+
+  .dict-paradigm-note {
+    margin: 4px 0 0;
+    color: var(--global-text-color-light);
+    font-size: 0.9em;
+  }
+
   #show-more {
     font-family: "SF Mono", "JetBrains Mono", Menlo, Consolas, monospace;
     font-size: 0.8rem;
@@ -487,6 +535,7 @@ Welcome to the digital Huave dictionary of San Mateo del Mar, a work in progress
   <details class="adv-help">
     <summary>How to search</summary>
     <p>Huave searches match both the new and the 1981 spelling: <code>kiaj</code> and <code>quiaj</code> find the same entry.</p>
+    <p>Inflected forms lead to their headword: <code>tarangas</code> finds <i>arang</i> (past, 1sg). This covers forms that occur in the example sentences and in Huave texts, plus the conjugations generated for about 280 verbs, all from <a href="https://github.com/apertium/apertium-huv">apertium-huv</a>. Those verbs show their conjugation table, with the searched form marked.</p>
     <p>All conditions must match, but not necessarily in the same sense of an entry: <code>pos:vt es:corta</code> finds verbs with a transitive sense and “corta” anywhere in their translations.</p>
     <p>Wildcards: <code>*</code> any letters, <code>?</code> one letter (e.g. <code>a*ch</code>, <code>n?t</code>).</p>
     <p>Click a part of speech or class in a result to filter by it.</p>
@@ -554,7 +603,100 @@ function loadDictionary() {
       }));
       renderCharBar();
       applyUrlState();
+      loadForms();
     });
+}
+
+// INFLECTED FORMS: a table from word forms (new spelling) to the entries they
+// belong to, built with the apertium-huv analyser (_scripts/huave_forms.py).
+// Keyed by the diacritic-folded form; each value lists [form, [[id, analysis]]].
+let formsLoose = new Map();
+
+function loadForms() {
+  fetch("{{ '/assets/json/huave_forms.json' | relative_url }}")
+    .then(res => res.json())
+    .then(json => {
+      for (const [form, links] of Object.entries(json)) {
+        const key = fold(form, false).text;
+        if (!formsLoose.has(key)) formsLoose.set(key, []);
+        formsLoose.get(key).push([form, links]);
+      }
+      return fetch("{{ '/assets/json/huave_paradigms.json' | relative_url }}");
+    })
+    .then(res => res.json())
+    .then(json => {
+      paradigms = json;
+      // Every generated form also leads to its verb.
+      for (const [id, table] of Object.entries(json.verbs)) {
+        table.forEach((row, p) => row.forEach((cell, t) => cell.forEach(form => {
+          const key = fold(form, false).text;
+          if (!formsLoose.has(key)) formsLoose.set(key, []);
+          const list = formsLoose.get(key);
+          const analysis = `${json.tenses[t]} ${json.persons[p]}`;
+          let item = list.find(([f]) => f === form);
+          if (!item) list.push(item = [form, []]);
+          if (!item[1].some(([i]) => i === id)) item[1].push([id, analysis]);
+        })));
+      }
+      runSearch();
+    })
+    .catch(() => {});
+}
+
+let paradigms = null;
+
+// Conjugation table for a verb, with the searched forms marked. Open when the
+// entry was found through one of its forms, folded away otherwise.
+function paradigmHtml(id, marked, open) {
+  const table = paradigms && paradigms.verbs[id];
+  if (!table) return "";
+  const isMarked = form => marked.has(form);
+  const head = paradigms.tenses.map(t => `<th scope="col">${escapeHtml(t)}</th>`).join("");
+  const body = table.map((row, p) => {
+    const cells = row.map(cell => `<td>${cell.map((form, k) => {
+      const text = isMarked(form) ? `<mark>${escapeHtml(form)}</mark>` : escapeHtml(form);
+      return k === 0 ? text : `<span class="alt-form"> / </span>${text}`;
+    }).join("") || "<span class=\"alt-form\">–</span>"}</td>`).join("");
+    return `<tr><th scope="row">${escapeHtml(paradigms.persons[p])}</th>${cells}</tr>`;
+  }).join("");
+  return `
+    <details class="dict-paradigm"${open ? " open" : ""}>
+      <summary>Conjugation${sil() ? " (new spelling)" : ""}</summary>
+      <div class="dict-paradigm-scroll">
+        <table><thead><tr><th></th>${head}</tr></thead><tbody>${body}</tbody></table>
+      </div>
+      <p class="dict-paradigm-note">Machine-generated (apertium-huv) forms; not checked by a speaker.</p>
+    </details>`;
+}
+
+// SIL (1981) to new spelling, same rules as sil_to_new_orthography.py, so a
+// form typed in either spelling finds the table.
+function silToNew(word) {
+  if (/c[eiéí]/.test(word)) return word;     // Spanish c before e/i: left alone
+  return word
+    .replace(/qu(?=[eiéí])/g, "k")
+    .replace(/cu(?=[aeiouüáéíóúǘ])/g, "kw")
+    .replace(/c(?!h)/g, "k")
+    .replace(/gu(?=[eiéí])/g, "g");
+}
+
+// Inflected-form matches for a query that is a single plain Huave word:
+// [{ id, form, analysis }].
+function inflectedMatches(parsed, scope) {
+  if (parsed.length !== 1) return [];
+  const c = parsed[0];
+  const field = c.field === "default" ? scope : c.field;
+  if (!["both", "huave"].includes(field) || !["contains", "word"].includes(c.op)) return [];
+  const word = c.value.toLowerCase().normalize("NFC");
+  if (!/^[\p{L}\p{M}]+$/u.test(word)) return [];
+  const out = [];
+  for (const variant of new Set([word, silToNew(word)])) {
+    for (const [form, links] of formsLoose.get(fold(variant, false).text) || []) {
+      if (c.strict && form !== variant) continue;
+      for (const [id, analysis] of links) out.push({ id, form, analysis });
+    }
+  }
+  return out;
 }
 
 const sil = () => orth === "1981";
@@ -812,6 +954,22 @@ function search(rawQuery, scope) {
     if (allMatched) results.push({ item, tier: best, field: bestField, hits });
   }
 
+  // An inflected form ("tarangas") brings in its dictionary entry (arang),
+  // ranked just after exact headword matches.
+  const position = new Map(indexes.loose.map((item, i) => [item.entry.id, i]));
+  for (const m of inflectedMatches(parsed, scope)) {
+    const i = position.get(m.id);
+    if (i === undefined) continue;
+    let r = results.find(r => r.item.entry.id === m.id);
+    if (!r) {
+      r = { item: indexes.loose[i], tier: Infinity, field: null, hits: {} };
+      results.push(r);
+    }
+    r.inflected = r.inflected || [];
+    if (!r.inflected.some(x => x.form === m.form && x.analysis === m.analysis)) r.inflected.push(m);
+    r.tier = Math.min(r.tier, 0.5);
+  }
+
   // Within a tier, a match in a shorter field is more relevant, then alphabetical.
   const fieldLength = r => (r.field ? r.field.text.length : 0);
   results.sort((a, b) =>
@@ -900,7 +1058,7 @@ function render(results, query) {
   }
 
   const shown = showAll ? results : results.slice(0, PAGE_SIZE);
-  const html = shown.map(({ item, field, hits }) => {
+  const html = shown.map(({ item, field, hits, inflected }) => {
     const { entry, fieldsByKey } = item;
     const show = key => fieldsByKey[key] ? highlight(fieldsByKey[key].src, hits[key]) : "";
 
@@ -954,7 +1112,11 @@ function render(results, query) {
       ? `<span class="dict-alt">${sil() ? "new" : "1981"}: ${field && field.key === "hw~" ? highlight(other, hits["hw~"]) : escapeHtml(other)}</span>`
       : "";
     let matchNote = "";
-    if (field && field.alt && field.key !== "hw~") {
+    if (inflected) {
+      const parts = inflected.map(m =>
+        `<i>${escapeHtml(m.form)}</i>${m.analysis ? ` (${escapeHtml(m.analysis)})` : ""}`);
+      matchNote = `<span class="dict-match">inflected form: ${parts.join(", ")}</span>`;
+    } else if (field && field.alt && field.key !== "hw~") {
       matchNote = `<span class="dict-match">matched ${sil() ? "new" : "1981"} spelling: ${escapeHtml(field.src)}</span>`;
     }
     const flag = entry.flags.length
@@ -965,6 +1127,7 @@ function render(results, query) {
       <div class="dict-entry" id="${escapeHtml(entry.id)}">
         <h3>${show("hw")}${altNote}${matchNote}</h3>
         ${sensesList}
+        ${paradigmHtml(entry.id, new Set((inflected || []).map(m => m.form)), Boolean(inflected))}
         ${subHtml}
         ${refsHtml}
         <span class="dict-source">Source: Stairs &amp; Scharfe de Stairs (1981), p. ${entry.page}${flag}</span>

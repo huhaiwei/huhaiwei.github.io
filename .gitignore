@@ -23,3 +23,7 @@ assets/pdf/
 
 # extractor review list (local working file)
 _scripts/huave_review.tsv
+# Huave analyser and corpora (local inputs, not published)
+_scripts/huave/apertium-huv/
+_scripts/huave/corpora/
+__pycache__/

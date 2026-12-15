@@ -76,7 +76,7 @@ POS_OCR = {"$": "s", "S": "s", "5": "s", "vf": "vt", "ví": "v?", "vl": "vi", "a
            "¿mp": "imp", "ímp": "imp", "vit]": "vt"}
 VERB_CLASS = re.compile(r"^[AEIO]$|^/$")
 NOUN_CLASS = re.compile(r"^[a-zñ]+-[AEIO4]$|^-[AEIO4]$")
-SENSE_NO = re.compile(r"^(\d+)\.$")
+SENSE_NO = re.compile(r"^(\d+|[lI])[lI]?\.$")   # OCR reads "1." as "1l." or "l."
 # word class with its class code run together by the OCR: vtA, so-E, smi-A, vt4
 FUSED = re.compile(r"^(v[a-zí]{1,2}|s|adj)([AEIO/4]|[a-z]{1,2}-[AEIO4])$")
 APPENDIX = re.compile(r"^(A[pv][eé]nd|[A-F],?$)")   # "Véase A 9, paradigma 39" = Appendix A
@@ -282,10 +282,23 @@ def page_lines(pg, pno):
 # Lines -> raw entries -> parsed entries
 # ---------------------------------------------------------------------------
 
+def unbolded_headword(tokens):
+    """A line-initial word measured as regular but followed by a word class:
+    short headwords (pet, coy, ayac) carry too little ink to measure."""
+    if len(tokens) < 2 or tokens[0]["bold"]:
+        return False
+    w, nxt = tokens[0]["text"].rstrip(","), tokens[1]["text"]
+    return (bool(re.fullmatch(r"-?[a-zñáéíóúüǘ]+-?", w))
+            and bool(norm_pos(nxt) or (FUSED.match(nxt) and norm_pos(FUSED.match(nxt).group(1)))))
+
+
 def group_entries(lines):
     entries, cur = [], None
     for ln in lines:
         first = ln["tokens"][0]
+        if (ln["indent"] < 4 or ln["indent"] >= SUB_INDENT) and unbolded_headword(ln["tokens"]):
+            first["bold"] = True
+            first["flags"].append(f"fix:headword-bold:{first['text']}")
         if ln["indent"] < 4 and first["bold"]:
             cur = {"page": ln["page"], "tokens": list(ln["tokens"]), "subs": []}
             entries.append(cur)
@@ -316,6 +329,10 @@ def to_new(text, exc):
                 return new
         return convert(w)[0]
     return re.sub(r"[^\W\d_]+", sub, text)
+
+
+def sense_no(m):
+    return int(m.group(1)) if m.group(1).isdigit() else 1
 
 
 def norm_pos(t):
@@ -350,9 +367,9 @@ def parse_tokens(toks, exc, flags):
         m = SENSE_NO.match(txt)
         if m:
             if sense["gloss"] or sense["examples"]:
-                sense = new_sense(int(m.group(1)))
+                sense = new_sense(sense_no(m))
             else:
-                sense["n"] = int(m.group(1))
+                sense["n"] = sense_no(m)
             state = "pos"
             i += 1
             continue
